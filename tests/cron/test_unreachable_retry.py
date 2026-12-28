@@ -13,7 +13,7 @@ import pytest
 import cron.scheduler as sched
 from cron import unreachable_retry as ur
 from cron.scheduler_bookkeeping import finish_completed_run
-from cron.jobs import create_job, get_due_jobs, get_job, load_jobs, mark_job_run, save_jobs
+from cron.jobs import claim_job_for_fire, create_job, get_due_jobs, get_job, load_jobs, mark_job_run, save_jobs
 
 
 @pytest.fixture
@@ -214,3 +214,17 @@ def test_failed_turn_with_transient_provider_verdict_enters_ladder(reason, calls
     assert str(raised.value) == "HTTP 500: boom"  # user-visible error text unchanged
     agent = SimpleNamespace(session_api_calls=calls)
     assert ur.is_model_unreachable_failure(raised.value, agent) is expected
+
+
+def test_successful_run_now_replaces_the_parked_rerun(tmp_cron_home):
+    """The report is in: the re-run would send it twice. A failed run-now leaves the re-run in place."""
+    job_id = create_job("report", "every 24h")["id"]
+    for ok in (False, True):
+        assert mark_job_run(job_id, False, "ConnectError: dns", model_unreachable=True)
+        parked = get_job(job_id)
+        assert parked["next_run_at"] == parked[ur.STATE_KEY]["at"]
+        claimed = claim_job_for_fire(job_id, manual=True, return_job=True)
+        assert mark_job_run(job_id, ok, None if ok else "tool failed", expected_fire_owner=claimed["fire_claim"]["by"])
+        after = get_job(job_id)["next_run_at"]
+        assert after == (parked[ur.STATE_KEY]["natural"] if ok else parked["next_run_at"])
+    assert datetime.fromisoformat(after) - datetime.now(UTC) > timedelta(hours=23)
