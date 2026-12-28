@@ -10,6 +10,7 @@ producer added there is appended and deduped alike.
 from __future__ import annotations
 
 import json
+import os
 import re
 from typing import Any, Optional
 
@@ -110,17 +111,34 @@ def _collect_history_media_paths(agent_history: list[dict[str, Any]]) -> set:
     Missing the JSON-payload shape caused #46627; missing the assistant-message shape caused repeated
     delivery when the model echoed a previous MEDIA tag.
     """
-    paths: set = set()
+    return set(_history_media_times(agent_history))
+
+
+def unchanged_history_media_paths(agent_history: list[dict[str, Any]]) -> set:
+    """The delivered paths whose file is still the one that was sent: not written since that message."""
+    return {path for path, sent_at in _history_media_times(agent_history).items() if not _written_after(path, sent_at)}
+
+
+def _written_after(path: str, sent_at: Any) -> bool:
+    try:
+        return isinstance(sent_at, (int, float)) and os.stat(os.path.expanduser(path)).st_mtime > sent_at
+    except (OSError, ValueError):
+        return False
+
+
+def _history_media_times(agent_history: list[dict[str, Any]]) -> dict[str, Any]:
+    """Each delivered media path with the timestamp of the last message that delivered it (None when unrecorded)."""
+    paths: dict[str, Any] = {}
     tool_name_by_call_id = _tool_name_by_call_id(agent_history)
 
-    def _add_text_media_paths(content: str) -> None:
+    def _add_text_media_paths(content: str, sent_at: Any) -> None:
         for match in _TOOL_MEDIA_RE.finditer(content):
             path = match.group(1).strip().rstrip('",}')
             if path:
-                paths.add(path)
+                paths[path] = sent_at
         # The regex misses quoted/spaced paths extract_media accepts; use the same extractor to dedup.
         media_files, _ = BasePlatformAdapter.extract_media(content)
-        paths.update(path for path, _is_voice in media_files)
+        paths.update((path, sent_at) for path, _is_voice in media_files)
 
     for msg in agent_history:
         role = msg.get("role")
@@ -131,8 +149,8 @@ def _collect_history_media_paths(agent_history: list[dict[str, Any]]) -> set:
             tool_name = tool_name_by_call_id.get(str(msg.get("tool_call_id") or msg.get("call_id") or ""))
             if tool_name in _JSON_MEDIA_TOOL_PATH_FIELDS:
                 # Same structured-only rule as delivery: an echoed prompt path was never sent.
-                paths.update(_json_payload_media_paths(tool_name, content)[:1])
+                paths.update((path, msg.get("timestamp")) for path in _json_payload_media_paths(tool_name, content)[:1])
                 continue
         if "MEDIA:" in content:
-            _add_text_media_paths(content)
+            _add_text_media_paths(content, msg.get("timestamp"))
     return paths

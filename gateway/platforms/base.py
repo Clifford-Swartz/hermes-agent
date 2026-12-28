@@ -2404,7 +2404,7 @@ class BasePlatformAdapter(_SessionModelSettingsMixin, ABC):
                 self._pending_text_batch_tasks.pop(key, None)
 
     def _history_media_paths_for_session(self, session_key: str) -> Optional[set]:
-        """Return media paths already delivered in prior turns of this session
+        """Return media paths already delivered in prior turns of this session and not rewritten since
         (MEDIA: tags / image_generate payloads), so an echoed old tag isn't re-sent."""
         store = getattr(self, "_session_store", None)
         if not store:
@@ -2438,8 +2438,8 @@ class BasePlatformAdapter(_SessionModelSettingsMixin, ABC):
                 history.remove(last_reply)
         if not history:
             return None
-        from gateway.run_media_append import _collect_history_media_paths  # lazy: it imports us
-        return _collect_history_media_paths(history)
+        from gateway.run_media_append import unchanged_history_media_paths  # lazy: it imports us
+        return unchanged_history_media_paths(history)
 
     async def _bounded_history_media_paths_for_session(self, session_key: str) -> Optional[set]:
         """Run best-effort history lookup in a bounded isolated daemon thread."""
@@ -3105,14 +3105,13 @@ class BasePlatformAdapter(_SessionModelSettingsMixin, ABC):
         return re.sub(r'\n{3,}', '\n\n', _strip_media_tag_directives(text)).rstrip()
 
     @staticmethod
-    def extract_local_files(content: str) -> tuple[list[str], str]:
+    def extract_local_files(content: str, keep: Any = ()) -> tuple[list[str], str]:
         """Bare local file paths (absolute, ``~/`` or drive-letter) with deliverable extensions ->
         ``(expanded_paths, cleaned_text)``. Candidates must exist on disk (URLs / hallucinated paths
         ignored); paths inside fenced or inline code are skipped so code samples are never
-        mutilated. Dispatch by type lives in ``gateway/run.py``."""
+        mutilated. Expanded paths in ``keep`` stay in the text."""
         ext_part = '|'.join(e.lstrip('.') for e in MEDIA_DELIVERY_EXTS)
         # Lookbehind rejects URL/relative matches (https://…/img.png, ./foo.png).
-        # (?<![/:\w.]) prevents matching inside URLs (e.g. https://…/img.png) and relative paths (./foo.png)
         # (?:~/|/)    anchors to absolute or home-relative Unix paths (?:[A-Za-z]:[/\\]) anchors to Windows
         # drive-letter paths (#34632)
         path_re = re.compile(
@@ -3133,8 +3132,8 @@ class BasePlatformAdapter(_SessionModelSettingsMixin, ABC):
         if not unique:
             return [], content
         cleaned = content
-        for raw in unique.values():
-            cleaned = cleaned.replace(raw, '')
+        for expanded, raw in unique.items():
+            cleaned = cleaned if expanded in keep else cleaned.replace(raw, '')
         return list(unique), re.sub(r'\n{3,}', '\n\n', cleaned).strip()
 
     async def _keep_typing(self, chat_id: str, interval: float = 2.0, metadata=None,
@@ -4157,18 +4156,18 @@ class BasePlatformAdapter(_SessionModelSettingsMixin, ABC):
             text_content = _strip_media_directives(text_content).strip()
             if images:
                 logger.info("[%s] extract_images found %d image(s) in response (%d chars)", self.name, len(images), len(response))
-            local_files = []
+            with_paths, found, safe = text_content, [], {}  # safe: path as written -> the file to send
             if not is_ephemeral_response:
-                local_files, text_content = self.extract_local_files(text_content)
-                local_files = self.filter_local_delivery_paths(local_files, session_key=session_key)
-        history = (await self._bounded_history_media_paths_for_session(session_key)
-                   if local_files else None)
-        if history:
-            suppressed = [p for p in local_files if p in history]
-            if suppressed:
-                logger.info("[%s] Suppressing %d bare local file path(s) already delivered in "
-                            "this session: %s", self.name, len(suppressed), suppressed)
-                local_files = [p for p in local_files if p not in history]
+                found, text_content = self.extract_local_files(with_paths)
+                safe = {p: ok for p in found for ok in self.filter_local_delivery_paths([p], session_key=session_key)}
+        history = (await self._bounded_history_media_paths_for_session(session_key) if safe else None) or ()
+        suppressed = [p for p, ok in safe.items() if ok in history]
+        if suppressed:
+            logger.info("[%s] Suppressing %d bare local file path(s) already delivered in "
+                        "this session: %s", self.name, len(suppressed), suppressed)
+        if unsent := [p for p in found if p not in safe or p in suppressed]:  # the text must still name them
+            text_content = self.extract_local_files(with_paths, keep=unsent)[1]
+        local_files = [ok for ok in safe.values() if ok not in history]
         if local_files:
             logger.info("[%s] extract_local_files found %d file(s) in response", self.name, len(local_files))
         # Recover text only when extraction left no attachments (#29346).
