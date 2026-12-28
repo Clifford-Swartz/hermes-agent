@@ -447,8 +447,9 @@ class GatewayInboundMixin(
             return ""
         if _text_outcome == _clarify_mod.TEXT_REJECTED_SELECTION:
             # Selection-shaped but invalid (out-of-range number, bad comma-list): keep the clarify
-            # armed for retry — don't cancel, don't treat as an unrelated follow-up.
-            return _retain("invalid selection attempt")
+            # armed for retry — don't cancel, don't treat as an unrelated follow-up — and say what is valid.
+            _retain("invalid selection attempt")
+            return t("gateway.clarify.invalid_selection", count=len(_pending_clarify.choices or []))
         if _text_outcome == _clarify_mod.TEXT_REJECTED_PROSE:
             # Native-choice prompts reject unmatched prose so it continues through normal busy
             # routing. Release this clarify first: redirect() degrades to steer() while tools
