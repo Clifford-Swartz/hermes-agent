@@ -362,6 +362,11 @@ Semantics are honest at-least-once:
   attempt or re-running the agent. Retries retain the original agent, chat
   and thread. A rate-limit recovery prefix warns that earlier chunks may already
   have arrived; the ledger cannot infer partial delivery from message length.
+- A long reply goes out as several messages. When one of them fails, the parts already in the
+  chat are not sent again: the rest follows at once if the failed part certainly did not arrive,
+  otherwise the reply counts as failed and the retry sends only the missing parts, with the
+  recovery notice first. After a restart the whole reply is sent again. (Not yet on Feishu,
+  QQ Bot and Weixin.)
 - Any other rejected final send (a platform 5xx, an unclassified error) is retried the same
   way after a growing backoff (30 s, then 2 min); the last budgeted attempt is left for the
   next gateway start, so an outage that outlasts the timer never strands the reply. A
