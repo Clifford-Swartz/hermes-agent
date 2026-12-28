@@ -369,7 +369,9 @@ Semantics are honest at-least-once:
   QQ Bot and Weixin.)
 - Any other rejected final send (a platform 5xx, an unclassified error) is retried the same
   way after a growing backoff (30 s, then 2 min); the last budgeted attempt is left for the
-  next gateway start, so an outage that outlasts the timer never strands the reply. A
+  next gateway start, so an outage that outlasts the timer never strands the reply. When the
+  platform could not be reached at all or answered with a server error, the retry does not use
+  up an attempt: retries go on, further and further apart (at most an hour), for 24 hours. A
   permanently unreachable chat (blocked bot, deleted group) is not retried.
 - Redelivery is bounded: 3 attempts, 24-hour freshness, then the row is
   abandoned. Delivered rows are pruned after 7 days.
