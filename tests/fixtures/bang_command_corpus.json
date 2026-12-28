@@ -1,0 +1,34 @@
+{
+  "_comment": "Which composer lines run in the shell. The classic CLI (hermes_cli/bang_shell.py) and the TUI (apps/shared/src/interpolation.ts) must agree on every line.",
+  "shell": [
+    "!ls",
+    "!git status",
+    "! git status",
+    "!  spaced out",
+    "  !ls -la",
+    "!",
+    "! ",
+    "!!",
+    "!! ",
+    "![ -f x ] && echo yes",
+    "!(cd /srv && ls)",
+    "!echo wow!!",
+    "!echo a\n!echo b",
+    "!\"my tool\" --flag"
+  ],
+  "message": [
+    "!!! that is wrong, redo it",
+    "!! that is wrong",
+    "!!wait",
+    "!!!",
+    "  !!! stop",
+    "!!!!",
+    "!!\nstop",
+    "fix the bug!",
+    "run this: !ls",
+    "/help",
+    "hello",
+    "",
+    "  "
+  ]
+}
